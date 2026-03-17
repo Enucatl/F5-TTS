@@ -1,3 +1,65 @@
+# What is this fork about
+
+This fork adds an Italian TTS finetuning pipeline on top of the upstream F5-TTS project.
+
+## Preprocessing pipeline
+
+`src/f5_tts/train/datasets/preprocess_audio.py` takes a directory of raw audio files
+(any format ffmpeg can read) and produces a labelled dataset ready for finetuning:
+
+1. **Convert** — each file is resampled to 24 kHz mono WAV via ffmpeg
+2. **Diarise** *(optional)* — `pyannote/speaker-diarization-3.1` identifies the dominant speaker and discards intros, outros, applause, and host segments (requires `--huggingface-token`)
+3. **Split** — silence-aware chunking into 20–28 s segments with a natural short-clip tail (pydub)
+4. **Trim & normalise** — leading/trailing silence stripped to 0.1 s, peak normalised to 0.95
+5. **Transcribe** — each chunk is sent to Deepgram (nova-3 by default)
+6. **Correct** *(optional)* — transcripts are post-processed by Gemini for spelling and punctuation
+
+The output is a pipe-delimited `metadata.csv` that feeds directly into the existing
+`prepare_csv_wavs.py` script to produce the Arrow dataset used by the trainer.
+
+### Example — single file
+
+```bash
+uv run src/f5_tts/train/datasets/preprocess_audio.py \
+    --deepgram-api-key $(vault kv get -field=deepgram-api-key kv/bitwarden) \
+    --deepgram-model nova-3 \
+    --google-api-key=$(vault kv get -field=google-api-key kv/bitwarden) \
+    --google-model gemini-3-flash-preview \
+    --huggingface-token $(vault kv get -field=huggingface-read-token kv/bitwarden) \
+    --keywords-file src/f5_tts/train/datasets/barbero_keywords.txt \
+    --language it \
+    --input-file ~/Downloads/Professori\ YouTuber\ \(a\ spese\ degli\ italiani\)\ 2026-02-24\ 13_35\ \[28eMJWwcCmU].opus
+```
+
+Output lands in a `tts_dataset/` directory next to the input file by default.
+Pass `--output-dir` to override.
+
+### Example — whole directory
+
+```bash
+uv run src/f5_tts/train/datasets/preprocess_audio.py \
+    --input-dir /path/to/raw/audio \
+    --output-dir data/italian_tts \
+    --deepgram-api-key $(vault kv get -field=deepgram-api-key kv/bitwarden) \
+    --deepgram-model nova-3 \
+    --google-api-key=$(vault kv get -field=google-api-key kv/bitwarden) \
+    --google-model gemini-2.5-flash-preview-04-17 \
+    --huggingface-token $(vault kv get -field=huggingface-read-token kv/bitwarden) \
+    --keywords-file src/f5_tts/train/datasets/barbero_keywords.txt \
+    --language it
+```
+
+### Build the Arrow dataset
+
+```bash
+uv run src/f5_tts/train/datasets/prepare_csv_wavs.py \
+    --metadata data/italian_tts/metadata.csv \
+    --dataset_name italian_tts \
+    --tokenizer char
+```
+
+---
+
 # F5-TTS: A Fairytaler that Fakes Fluent and Faithful Speech with Flow Matching
 
 [![python](https://img.shields.io/badge/Python-3.10-brightgreen)](https://github.com/SWivid/F5-TTS)
